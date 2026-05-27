@@ -1,0 +1,1138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>3D Zen Garden – Evolving Island</title>
+    <style>
+        :root {
+            --bg: #1a1a2e;
+            --text: #d0d0e0;
+            --accent: #ffb74d;
+            --night: #0a0a2e;
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            background: #0a0a14;
+            overflow: hidden;
+            font-family: 'Segoe UI', 'Inter', system-ui, sans-serif;
+            height: 100vh;
+            width: 100vw;
+            -webkit-tap-highlight-color: transparent;
+            -webkit-user-select: none;
+            user-select: none;
+            cursor: grab;
+        }
+        body:active {
+            cursor: grabbing;
+        }
+        body.pointer-cursor {
+            cursor: pointer;
+        }
+        body.grabbing-cursor {
+            cursor: grabbing;
+        }
+
+        #canvas-container {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 1;
+        }
+        canvas {
+            display: block;
+        }
+
+        .vignette {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 2;
+            background: radial-gradient(ellipse at center, transparent 55%, rgba(0, 0, 0, 0.55) 100%);
+        }
+
+        .ui-layer {
+            position: fixed;
+            bottom: 0;
+            left: 0;
+            right: 0;
+            z-index: 10;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 0 20px 20px;
+            gap: 12px;
+        }
+
+        .hint {
+            pointer-events: none;
+            font-size: 0.7rem;
+            color: rgba(200, 200, 220, 0.8);
+            letter-spacing: 0.04em;
+            text-align: center;
+            transition: opacity 0.8s ease;
+            text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
+            margin-top: 2px;
+            background: rgba(10, 10, 20, 0.65);
+            backdrop-filter: blur(8px);
+            -webkit-backdrop-filter: blur(8px);
+            padding: 6px 16px;
+            border-radius: 20px;
+            border: 1px solid rgba(255,255,255,0.15);
+            max-width: 340px;
+        }
+        .hint.fading {
+            opacity: 0.2;
+        }
+
+        .catch-counter {
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            z-index: 20;
+            pointer-events: none;
+            background: rgba(10, 10, 20, 0.75);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            border-radius: 24px;
+            padding: 8px 16px;
+            color: #ffb74d;
+            font-weight: 700;
+            font-size: 1rem;
+            letter-spacing: 0.03em;
+            box-shadow: 0 6px 20px rgba(0,0,0,0.5);
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+        .catch-counter span {
+            font-size: 1.3rem;
+        }
+
+        .toast {
+            position: fixed;
+            top: 30px;
+            left: 50%;
+            transform: translateX(-50%) translateY(-100px);
+            background: rgba(30, 30, 50, 0.85);
+            backdrop-filter: blur(10px);
+            color: #ffb74d;
+            padding: 8px 20px;
+            border-radius: 20px;
+            font-size: 0.78rem;
+            font-weight: 600;
+            letter-spacing: 0.04em;
+            border: 1px solid rgba(255, 255, 255, 0.18);
+            box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
+            pointer-events: none;
+            z-index: 30;
+            transition: transform 0.4s cubic-bezier(0.22, 0.61, 0.36, 1);
+        }
+        .toast.show {
+            transform: translateX(-50%) translateY(0);
+        }
+
+        @media (max-width: 600px) {
+            .catch-counter {
+                top: 10px;
+                right: 10px;
+                font-size: 0.85rem;
+                padding: 6px 12px;
+            }
+            .hint {
+                font-size: 0.65rem;
+                max-width: 280px;
+            }
+        }
+    </style>
+</head>
+<body>
+
+    <div id="canvas-container"></div>
+    <div class="vignette"></div>
+
+    <div class="catch-counter" id="catchCounter">
+        <span>🐾</span> Caught: <span id="catchCount">0</span>
+    </div>
+
+    <div class="ui-layer">
+        <div class="hint" id="hint">🖱 Drag to orbit · Click trees to grow · Right‑click to shrink · Catch animals to expand the island! 🌳 Animals hide behind trees</div>
+    </div>
+
+    <div class="toast" id="toast"></div>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+        // ──────────────────────────────────────
+        // DOM Elements
+        // ──────────────────────────────────────
+        const container = document.getElementById('canvas-container');
+        const hintEl = document.getElementById('hint');
+        const toastEl = document.getElementById('toast');
+        const catchCountSpan = document.getElementById('catchCount');
+        let caughtCount = 0;
+        let currentLevel = 0;
+        let lastLevelUpCount = 0;
+
+        // ──────────────────────────────────────
+        // Scene Setup
+        // ──────────────────────────────────────
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color('#1a3050');
+        scene.fog = new THREE.Fog('#1a3050', 8, 30);
+
+        const camera = new THREE.PerspectiveCamera(50, container.clientWidth / container.clientHeight, 0.5, 40);
+        camera.position.set(5.5, 3.8, 7.5);
+        camera.lookAt(0, 0.15, 0);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+        renderer.setSize(container.clientWidth, container.clientHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.1;
+        container.appendChild(renderer.domElement);
+
+        // ──────────────────────────────────────
+        // Orbit Controls
+        // ──────────────────────────────────────
+        const controls = new OrbitControls(camera, renderer.domElement);
+        controls.target.set(0, 0.2, 0);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.08;
+        controls.autoRotate = true;
+        controls.autoRotateSpeed = 0.35;
+        controls.minDistance = 3.2;
+        controls.maxDistance = 16;
+        controls.maxPolarAngle = Math.PI * 0.6;
+        controls.minPolarAngle = 0.25;
+        controls.update();
+
+        // ──────────────────────────────────────
+        // Lighting
+        // ──────────────────────────────────────
+        const ambientLight = new THREE.AmbientLight('#ffeedd', 0.55);
+        scene.add(ambientLight);
+        const hemisphereLight = new THREE.HemisphereLight('#b1d0ff', '#5a4030', 0.5);
+        scene.add(hemisphereLight);
+        const sunLight = new THREE.DirectionalLight('#fff8e7', 4.5);
+        sunLight.position.set(5, 6, 3);
+        sunLight.castShadow = true;
+        sunLight.shadow.mapSize.width = 1024;
+        sunLight.shadow.mapSize.height = 1024;
+        sunLight.shadow.camera.near = 0.5;
+        sunLight.shadow.camera.far = 30;
+        sunLight.shadow.camera.left = -10;
+        sunLight.shadow.camera.right = 10;
+        sunLight.shadow.camera.top = 10;
+        sunLight.shadow.camera.bottom = -10;
+        sunLight.shadow.bias = -0.0004;
+        sunLight.shadow.normalBias = 0.02;
+        scene.add(sunLight);
+
+        // ──────────────────────────────────────
+        // Materials
+        // ──────────────────────────────────────
+        const matEarth = new THREE.MeshStandardMaterial({ color: '#8B5E3C', roughness: 0.75, flatShading: true });
+        const matGrass = new THREE.MeshStandardMaterial({ color: '#5d8a3c', roughness: 0.7, flatShading: true });
+        const matPond = new THREE.MeshStandardMaterial({ color: '#2a6b8a', roughness: 0.22, metalness: 0.35, flatShading: false });
+        const matRock = new THREE.MeshStandardMaterial({ color: '#8a8a90', roughness: 0.55, flatShading: true });
+        const matTrunk = new THREE.MeshStandardMaterial({ color: '#6B4226', roughness: 0.7, flatShading: true });
+        const matFoliage1 = new THREE.MeshStandardMaterial({ color: '#3d6e30', roughness: 0.6, flatShading: true });
+        const matFoliage2 = new THREE.MeshStandardMaterial({ color: '#4a7d38', roughness: 0.6, flatShading: true });
+        const matFoliage3 = new THREE.MeshStandardMaterial({ color: '#2f5a24', roughness: 0.6, flatShading: true });
+        const matFlower = new THREE.MeshStandardMaterial({ color: '#ffaa88', roughness: 0.3, flatShading: true });
+
+        // ──────────────────────────────────────
+        // Island Group
+        // ──────────────────────────────────────
+        const islandGroup = new THREE.Group();
+        scene.add(islandGroup);
+        let islandCurrentScale = 1;
+        let islandTargetScale = 1;
+        const ISLAND_BASE_RADIUS = 2.4;
+        const ISLAND_BODY_BOTTOM_OFFSET = 0.35;
+
+        const bodyGeom = new THREE.CylinderGeometry(2.25, 2.8, 0.7, 8);
+        const bodyMesh = new THREE.Mesh(bodyGeom, matEarth);
+        bodyMesh.position.y = 0;
+        bodyMesh.castShadow = true;
+        bodyMesh.receiveShadow = true;
+        islandGroup.add(bodyMesh);
+
+        const grassGeom = new THREE.CylinderGeometry(2.72, 2.78, 0.1, 10);
+        const grassMesh = new THREE.Mesh(grassGeom, matGrass);
+        grassMesh.position.y = 0.38;
+        grassMesh.castShadow = true;
+        grassMesh.receiveShadow = true;
+        islandGroup.add(grassMesh);
+
+        const pondGeom = new THREE.CylinderGeometry(0.52, 0.54, 0.04, 16);
+        const pondMesh = new THREE.Mesh(pondGeom, matPond);
+        pondMesh.position.set(0.15, 0.41, -0.1);
+        pondMesh.receiveShadow = true;
+        islandGroup.add(pondMesh);
+
+        const pondRimGroup = new THREE.Group();
+        pondRimGroup.position.copy(pondMesh.position);
+        pondRimGroup.position.y += 0.02;
+        islandGroup.add(pondRimGroup);
+        for (let i = 0; i < 8; i++) {
+            const angle = (i / 8) * Math.PI * 2;
+            const rx = Math.cos(angle) * 0.48;
+            const rz = Math.sin(angle) * 0.48;
+            const pebbleGeom = new THREE.SphereGeometry(0.05 + Math.random() * 0.04, 5, 4);
+            const pebble = new THREE.Mesh(pebbleGeom, matRock);
+            pebble.position.set(rx, 0, rz);
+            pebble.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
+            pebble.castShadow = true;
+            pebble.receiveShadow = true;
+            pondRimGroup.add(pebble);
+        }
+
+        // Rocks (static base rocks)
+        const rockPositions = [
+            { x: 1.8, z: 0.6, s: 0.18 }, { x: -1.7, z: -0.5, s: 0.22 }, { x: 0.9, z: 1.7, s: 0.14 },
+            { x: -0.7, z: -1.8, s: 0.2 }, { x: 2.1, z: -1.2, s: 0.16 }, { x: -2.0, z: 1.0, s: 0.19 },
+            { x: 0.4, z: 0.9, s: 0.11 }, { x: -1.2, z: 1.5, s: 0.15 }, { x: 1.3, z: -1.6, s: 0.17 },
+            { x: -0.3, z: -0.6, s: 0.13 }, { x: 2.3, z: 0.1, s: 0.2 }, { x: -2.2, z: -0.3, s: 0.21 },
+        ];
+        rockPositions.forEach(pos => {
+            const geom = new THREE.IcosahedronGeometry(pos.s, 1);
+            const positions = geom.attributes.position;
+            for (let i = 0; i < positions.count; i++) {
+                const x = positions.getX(i), y = positions.getY(i), z = positions.getZ(i);
+                const len = Math.sqrt(x * x + y * y + z * z);
+                if (len > 0.001) {
+                    const scale = pos.s * (0.85 + Math.random() * 0.3);
+                    positions.setXYZ(i, (x / len) * scale, (y / len) * scale, (z / len) * scale);
+                }
+            }
+            geom.computeVertexNormals();
+            const rock = new THREE.Mesh(geom, matRock);
+            rock.position.set(pos.x, 0.42, pos.z);
+            rock.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
+            rock.castShadow = true;
+            rock.receiveShadow = true;
+            rock.userData = { type: 'rock' };
+            islandGroup.add(rock);
+        });
+
+        // ──────────────────────────────────────
+        // Trees & Flowers (will be regenerated)
+        // ──────────────────────────────────────
+        let treeGroups = [];
+        let allTreeMeshes = [];
+        let flowersGroup = new THREE.Group();
+        islandGroup.add(flowersGroup);
+
+        function createTree(x, z, initialScale, foliageMat) {
+            const group = new THREE.Group();
+            group.position.set(x, 0.42, z);
+            const trunkHeight = 0.7 + Math.random() * 0.35;
+            const trunkGeom = new THREE.CylinderGeometry(0.08, 0.13, trunkHeight, 7);
+            const trunk = new THREE.Mesh(trunkGeom, matTrunk);
+            trunk.position.y = trunkHeight / 2;
+            trunk.castShadow = true;
+            trunk.receiveShadow = true;
+            trunk.name = 'trunk';
+            group.add(trunk);
+            allTreeMeshes.push(trunk);
+
+            const mat = foliageMat || [matFoliage1, matFoliage2, matFoliage3][Math.floor(Math.random() * 3)];
+            const numLayers = 2 + Math.floor(Math.random() * 2);
+            for (let i = 0; i < numLayers; i++) {
+                const coneRadius = 0.32 - i * 0.06 + Math.random() * 0.08;
+                const coneHeight = 0.5 + Math.random() * 0.35;
+                const coneGeom = new THREE.ConeGeometry(coneRadius, coneHeight, 7);
+                const cone = new THREE.Mesh(coneGeom, i === 0 && numLayers > 2 ? matFoliage3 : mat);
+                cone.position.y = trunkHeight + i * 0.28 + coneHeight * 0.35;
+                cone.castShadow = true;
+                cone.receiveShadow = true;
+                cone.name = 'foliage';
+                group.add(cone);
+                allTreeMeshes.push(cone);
+            }
+
+            group.scale.setScalar(initialScale);
+            group.userData = {
+                currentScale: initialScale,
+                targetScale: initialScale,
+                minScale: 0.3,
+                maxScale: 1.15 + Math.random() * 0.2,
+                type: 'tree',
+                baseY: 0.42,
+                trunkHeight: trunkHeight,
+            };
+            group.castShadow = true;
+            group.receiveShadow = true;
+            islandGroup.add(group);
+            treeGroups.push(group);
+            return group;
+        }
+
+        function clearTrees() {
+            treeGroups.forEach(group => {
+                islandGroup.remove(group);
+                group.traverse(child => {
+                    if (child.isMesh) {
+                        const idx = allTreeMeshes.indexOf(child);
+                        if (idx > -1) allTreeMeshes.splice(idx, 1);
+                    }
+                });
+            });
+            treeGroups = [];
+        }
+
+        function clearFlowers() {
+            while(flowersGroup.children.length > 0) {
+                flowersGroup.remove(flowersGroup.children[0]);
+            }
+        }
+
+        function generateScenery(level) {
+            clearTrees();
+            clearFlowers();
+            
+            const treeCount = 7 + level * 3;
+            const positions = [];
+            const minDist = 0.9; // minimum distance between trees
+            
+            for (let i = 0; i < treeCount; i++) {
+                let attempts = 0;
+                let x, z;
+                let valid = false;
+                while (attempts < 50 && !valid) {
+                    const angle = Math.random() * Math.PI * 2;
+                    const radius = Math.random() * ISLAND_BASE_RADIUS * 0.85;
+                    x = Math.cos(angle) * radius;
+                    z = Math.sin(angle) * radius;
+                    valid = true;
+                    for (const pos of positions) {
+                        const dx = pos.x - x;
+                        const dz = pos.z - z;
+                        if (Math.sqrt(dx*dx + dz*dz) < minDist) {
+                            valid = false;
+                            break;
+                        }
+                    }
+                    attempts++;
+                }
+                if (valid) {
+                    positions.push({x, z});
+                    const scale = 0.4 + Math.random() * 0.7;
+                    createTree(x, z, scale, null);
+                }
+            }
+
+            // Add flowers
+            const flowerCount = level * 8;
+            for (let i = 0; i < flowerCount; i++) {
+                const angle = Math.random() * Math.PI * 2;
+                const radius = Math.random() * ISLAND_BASE_RADIUS * 0.9;
+                const x = Math.cos(angle) * radius;
+                const z = Math.sin(angle) * radius;
+                const flowerGeom = new THREE.SphereGeometry(0.06, 5, 4);
+                const flower = new THREE.Mesh(flowerGeom, matFlower);
+                flower.position.set(x, 0.45, z);
+                flower.castShadow = true;
+                flower.receiveShadow = true;
+                flower.userData = { type: 'flower' };
+                flowersGroup.add(flower);
+            }
+        }
+
+        // Initial scenery (level 0)
+        generateScenery(0);
+
+        // ──────────────────────────────────────
+        // Animals
+        // ──────────────────────────────────────
+        const allAnimalMeshes = [];
+        const animals = [];
+        const ANIMAL_Y = 0.44;
+        const MAX_ANIMALS_ON_SCREEN = 15;
+        let spawnTimer = 0;
+        const SPAWN_INTERVAL_MIN = 4;
+        const SPAWN_INTERVAL_MAX = 8;
+
+        function createCat(colorHex = '#ff9933') {
+            const group = new THREE.Group();
+            const bodyGeom = new THREE.SphereGeometry(0.15, 8, 6);
+            const bodyMat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.6, flatShading: true });
+            const body = new THREE.Mesh(bodyGeom, bodyMat);
+            body.scale.set(0.8, 0.6, 0.8);
+            body.position.y = 0.1;
+            body.castShadow = true;
+            body.receiveShadow = true;
+            group.add(body);
+            allAnimalMeshes.push(body);
+            const headGeom = new THREE.SphereGeometry(0.1, 8, 6);
+            const head = new THREE.Mesh(headGeom, bodyMat);
+            head.position.set(0, 0.2, 0.14);
+            head.castShadow = true;
+            head.receiveShadow = true;
+            group.add(head);
+            allAnimalMeshes.push(head);
+            const earGeom = new THREE.ConeGeometry(0.04, 0.09, 6);
+            const earMat = new THREE.MeshStandardMaterial({ color: '#ffaa66', roughness: 0.5, flatShading: true });
+            const earL = new THREE.Mesh(earGeom, earMat);
+            earL.position.set(-0.05, 0.25, 0.14);
+            earL.rotation.z = -0.3;
+            earL.castShadow = true;
+            group.add(earL);
+            allAnimalMeshes.push(earL);
+            const earR = new THREE.Mesh(earGeom, earMat);
+            earR.position.set(0.05, 0.25, 0.14);
+            earR.rotation.z = 0.3;
+            earR.castShadow = true;
+            group.add(earR);
+            allAnimalMeshes.push(earR);
+            const tailGeom = new THREE.CylinderGeometry(0.02, 0.04, 0.18, 6);
+            const tail = new THREE.Mesh(tailGeom, bodyMat);
+            tail.position.set(0, 0.12, -0.2);
+            tail.rotation.x = 0.7;
+            tail.castShadow = true;
+            group.add(tail);
+            allAnimalMeshes.push(tail);
+            group.userData = { type: 'animal', animalType: 'cat' };
+            return group;
+        }
+
+        function createDog(colorHex = '#8B5A2B') {
+            const group = new THREE.Group();
+            const bodyGeom = new THREE.BoxGeometry(0.22, 0.15, 0.14);
+            const bodyMat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.7, flatShading: true });
+            const body = new THREE.Mesh(bodyGeom, bodyMat);
+            body.position.y = 0.12;
+            body.castShadow = true;
+            body.receiveShadow = true;
+            group.add(body);
+            allAnimalMeshes.push(body);
+            const headGeom = new THREE.BoxGeometry(0.1, 0.1, 0.1);
+            const head = new THREE.Mesh(headGeom, bodyMat);
+            head.position.set(0, 0.18, 0.1);
+            head.castShadow = true;
+            head.receiveShadow = true;
+            group.add(head);
+            allAnimalMeshes.push(head);
+            const earGeom = new THREE.ConeGeometry(0.04, 0.07, 5);
+            const earMat = new THREE.MeshStandardMaterial({ color: '#5a3a1a', roughness: 0.6, flatShading: true });
+            const earL = new THREE.Mesh(earGeom, earMat);
+            earL.position.set(-0.05, 0.23, 0.1);
+            earL.rotation.z = -0.2;
+            earL.castShadow = true;
+            group.add(earL);
+            allAnimalMeshes.push(earL);
+            const earR = new THREE.Mesh(earGeom, earMat);
+            earR.position.set(0.05, 0.23, 0.1);
+            earR.rotation.z = 0.2;
+            earR.castShadow = true;
+            group.add(earR);
+            allAnimalMeshes.push(earR);
+            const tailGeom = new THREE.ConeGeometry(0.04, 0.1, 5);
+            const tail = new THREE.Mesh(tailGeom, bodyMat);
+            tail.position.set(0, 0.16, -0.1);
+            tail.rotation.x = -0.5;
+            tail.castShadow = true;
+            group.add(tail);
+            allAnimalMeshes.push(tail);
+            group.userData = { type: 'animal', animalType: 'dog' };
+            return group;
+        }
+
+        function createChicken(colorHex = '#ffffff') {
+            const group = new THREE.Group();
+            const bodyGeom = new THREE.SphereGeometry(0.12, 8, 6);
+            const bodyMat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.5, flatShading: true });
+            const body = new THREE.Mesh(bodyGeom, bodyMat);
+            body.scale.set(1, 0.7, 1);
+            body.position.y = 0.1;
+            body.castShadow = true;
+            body.receiveShadow = true;
+            group.add(body);
+            allAnimalMeshes.push(body);
+            const headGeom = new THREE.SphereGeometry(0.07, 6, 5);
+            const head = new THREE.Mesh(headGeom, bodyMat);
+            head.position.set(0, 0.15, 0.1);
+            head.castShadow = true;
+            head.receiveShadow = true;
+            group.add(head);
+            allAnimalMeshes.push(head);
+            const beakGeom = new THREE.ConeGeometry(0.03, 0.06, 4);
+            const beakMat = new THREE.MeshStandardMaterial({ color: '#ffaa00', roughness: 0.3, flatShading: true });
+            const beak = new THREE.Mesh(beakGeom, beakMat);
+            beak.position.set(0, 0.14, 0.16);
+            beak.rotation.x = 0.2;
+            beak.castShadow = true;
+            group.add(beak);
+            allAnimalMeshes.push(beak);
+            const combGeom = new THREE.ConeGeometry(0.04, 0.05, 4);
+            const combMat = new THREE.MeshStandardMaterial({ color: '#cc0000', roughness: 0.4, flatShading: true });
+            const comb = new THREE.Mesh(combGeom, combMat);
+            comb.position.set(0, 0.19, 0.08);
+            comb.castShadow = true;
+            group.add(comb);
+            allAnimalMeshes.push(comb);
+            const tailGeom = new THREE.ConeGeometry(0.06, 0.12, 5);
+            const tail = new THREE.Mesh(tailGeom, bodyMat);
+            tail.position.set(0, 0.13, -0.12);
+            tail.rotation.x = -0.7;
+            tail.castShadow = true;
+            group.add(tail);
+            allAnimalMeshes.push(tail);
+            group.userData = { type: 'animal', animalType: 'chicken' };
+            return group;
+        }
+
+        function spawnAnimal(type, x, z) {
+            let group;
+            if (type === 'cat') group = createCat(['#ff9933', '#ff8844', '#ffaa55'][Math.floor(Math.random() * 3)]);
+            else if (type === 'dog') group = createDog(['#8B5A2B', '#6b4226', '#a08060'][Math.floor(Math.random() * 3)]);
+            else if (type === 'chicken') group = createChicken(['#ffffff', '#f5f0e0', '#fff8dc'][Math.floor(Math.random() * 3)]);
+            else return;
+            group.position.set(x, ANIMAL_Y, z);
+            group.castShadow = true;
+            group.receiveShadow = true;
+            islandGroup.add(group);
+            const animalData = {
+                group,
+                type,
+                targetX: x,
+                targetZ: z,
+                speed: 0.5 + Math.random() * 0.7,
+                state: 'idle',
+                idleTimer: Math.random() * 2,
+            };
+            animals.push(animalData);
+        }
+
+        function removeAnimal(animalData) {
+            islandGroup.remove(animalData.group);
+            animalData.group.traverse(child => {
+                if (child.isMesh) {
+                    const idx = allAnimalMeshes.indexOf(child);
+                    if (idx > -1) allAnimalMeshes.splice(idx, 1);
+                }
+            });
+            const idx = animals.indexOf(animalData);
+            if (idx > -1) animals.splice(idx, 1);
+        }
+
+        function spawnAnimalGroup() {
+            if (animals.length >= MAX_ANIMALS_ON_SCREEN) return;
+            const count = 1 + Math.floor(Math.random() * 3);
+            const centerAngle = Math.random() * Math.PI * 2;
+            const centerRadius = Math.random() * ISLAND_BASE_RADIUS * 0.7;
+            const cx = Math.cos(centerAngle) * centerRadius;
+            const cz = Math.sin(centerAngle) * centerRadius;
+            for (let i = 0; i < count; i++) {
+                const angle = Math.random() * Math.PI * 2;
+                const offset = Math.random() * 0.8;
+                const x = cx + Math.cos(angle) * offset;
+                const z = cz + Math.sin(angle) * offset;
+                const dist = Math.sqrt(x*x + z*z);
+                if (dist > ISLAND_BASE_RADIUS * 0.95) continue;
+                const types = ['cat', 'dog', 'chicken'];
+                const type = types[Math.floor(Math.random() * types.length)];
+                spawnAnimal(type, x, z);
+            }
+        }
+
+        function catchAnimal(animalData) {
+            if (!animalData) return;
+            caughtCount++;
+            catchCountSpan.textContent = caughtCount;
+            const type = animalData.type;
+            const emoji = type === 'cat' ? '🐱' : type === 'dog' ? '🐶' : '🐔';
+            showToast(`Caught a ${type}! ${emoji}`);
+
+            // Island grows
+            islandTargetScale = Math.min(2.2, islandCurrentScale + 0.025);
+
+            // Burst effect
+            const burstGroup = new THREE.Group();
+            burstGroup.position.copy(animalData.group.position);
+            islandGroup.add(burstGroup);
+            for (let i = 0; i < 8; i++) {
+                const particleGeom = new THREE.SphereGeometry(0.02, 3, 2);
+                const particleMat = new THREE.MeshBasicMaterial({ color: '#ffdd88' });
+                const particle = new THREE.Mesh(particleGeom, particleMat);
+                particle.position.set((Math.random() - 0.5) * 0.3, Math.random() * 0.2, (Math.random() - 0.5) * 0.3);
+                burstGroup.add(particle);
+            }
+            setTimeout(() => islandGroup.remove(burstGroup), 600);
+
+            removeAnimal(animalData);
+
+            // Check for level up
+            if (caughtCount > 0 && caughtCount % 15 === 0 && caughtCount > lastLevelUpCount) {
+                lastLevelUpCount = caughtCount;
+                currentLevel++;
+                showToast(`🌟 Garden expands! Level ${currentLevel}`);
+                generateScenery(currentLevel);
+                // Increase island size a bit extra
+                islandTargetScale = Math.min(2.2, islandCurrentScale + 0.1);
+            }
+        }
+
+        // ──────────────────────────────────────
+        // Particles (dust & fireflies)
+        // ──────────────────────────────────────
+        const dustCount = 160;
+        const dustGeom = new THREE.BufferGeometry();
+        const dustPositions = new Float32Array(dustCount * 3);
+        const dustData = [];
+        for (let i = 0; i < dustCount; i++) {
+            const theta = Math.random() * Math.PI * 2;
+            const phi = Math.random() * Math.PI * 0.7;
+            const radius = 2.5 + Math.random() * 5.5;
+            const x = Math.cos(theta) * Math.cos(phi) * radius;
+            const y = Math.random() * 4.5 - 0.8;
+            const z = Math.sin(theta) * Math.cos(phi) * radius;
+            dustPositions[i * 3] = x;
+            dustPositions[i * 3 + 1] = y;
+            dustPositions[i * 3 + 2] = z;
+            dustData.push({ baseX: x, baseY: y, baseZ: z, phase: Math.random() * Math.PI * 2, speed: 0.15 + Math.random() * 0.5, amplitude: 0.3 + Math.random() * 1.2 });
+        }
+        dustGeom.setAttribute('position', new THREE.BufferAttribute(dustPositions, 3));
+        const dustMat = new THREE.PointsMaterial({ color: '#ffe8d0', size: 0.04, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, sizeAttenuation: true });
+        const dustPoints = new THREE.Points(dustGeom, dustMat);
+        scene.add(dustPoints);
+
+        const fireflyCount = 50;
+        const fireflyGeom = new THREE.BufferGeometry();
+        const fireflyPositions = new Float32Array(fireflyCount * 3);
+        const fireflyData = [];
+        for (let i = 0; i < fireflyCount; i++) {
+            const theta = Math.random() * Math.PI * 2;
+            const radius = 1.8 + Math.random() * 4.5;
+            const x = Math.cos(theta) * radius;
+            const y = 0.2 + Math.random() * 3.5;
+            const z = Math.sin(theta) * radius;
+            fireflyPositions[i * 3] = x;
+            fireflyPositions[i * 3 + 1] = y;
+            fireflyPositions[i * 3 + 2] = z;
+            fireflyData.push({ baseX: x, baseY: y, baseZ: z, phase: Math.random() * Math.PI * 2, speed: 0.3 + Math.random() * 0.9, amplitude: 0.4 + Math.random() * 1.6 });
+        }
+        fireflyGeom.setAttribute('position', new THREE.BufferAttribute(fireflyPositions, 3));
+        const fireflyMat = new THREE.PointsMaterial({ color: '#ffeebb', size: 0.07, transparent: true, opacity: 0.0, blending: THREE.AdditiveBlending, depthWrite: false, sizeAttenuation: true });
+        const fireflyPoints = new THREE.Points(fireflyGeom, fireflyMat);
+        scene.add(fireflyPoints);
+
+        // ──────────────────────────────────────
+        // Raycaster
+        // ──────────────────────────────────────
+        const raycaster = new THREE.Raycaster();
+        raycaster.far = 15;
+        const mouse = new THREE.Vector2();
+        let hoveredTree = null;
+        let hoveredAnimal = null;
+        let longPressTimer = null;
+        let touchStartPos = { x: 0, y: 0 };
+        let touchStartTime = 0;
+        const LONG_PRESS_DURATION = 550;
+
+        function getIntersections(event) {
+            const rect = renderer.domElement.getBoundingClientRect();
+            mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+            mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+            raycaster.setFromCamera(mouse, camera);
+            return raycaster.intersectObjects([...allTreeMeshes, ...allAnimalMeshes], false);
+        }
+
+        function findTreeGroupFromIntersect(intersect) {
+            if (!intersect || !intersect.object) return null;
+            let obj = intersect.object;
+            while (obj) {
+                if (obj.userData && obj.userData.type === 'tree') return obj;
+                obj = obj.parent;
+            }
+            return null;
+        }
+
+        function findAnimalDataFromIntersect(intersect) {
+            if (!intersect || !intersect.object) return null;
+            let obj = intersect.object;
+            while (obj) {
+                if (obj.userData && obj.userData.type === 'animal') {
+                    for (const a of animals) {
+                        if (a.group === obj) return a;
+                    }
+                    let parent = obj.parent;
+                    while (parent) {
+                        for (const a of animals) {
+                            if (a.group === parent) return a;
+                        }
+                        parent = parent.parent;
+                    }
+                }
+                obj = obj.parent;
+            }
+            return null;
+        }
+
+        function growTree(treeGroup) {
+            if (!treeGroup) return;
+            const ud = treeGroup.userData;
+            if (ud.targetScale < ud.maxScale - 0.05) {
+                ud.targetScale = Math.min(ud.maxScale, ud.targetScale + 0.35);
+                showToast('🌱 Tree growing...');
+            } else if (ud.targetScale < ud.maxScale) {
+                ud.targetScale = ud.maxScale;
+                showToast('🌳 Tree fully grown!');
+            } else {
+                ud.targetScale = ud.minScale;
+                showToast('🪴 Tree reset to sapling');
+            }
+        }
+
+        function shrinkTree(treeGroup) {
+            if (!treeGroup) return;
+            treeGroup.userData.targetScale = treeGroup.userData.minScale;
+            showToast('🪴 Tree shrunk to sapling');
+        }
+
+        // Event Handlers
+        renderer.domElement.addEventListener('click', (event) => {
+            if (event.target !== renderer.domElement) return;
+            const intersects = getIntersections(event);
+            if (intersects.length > 0) {
+                const animalData = findAnimalDataFromIntersect(intersects[0]);
+                if (animalData) {
+                    catchAnimal(animalData);
+                    return;
+                }
+                const treeGroup = findTreeGroupFromIntersect(intersects[0]);
+                if (treeGroup) {
+                    growTree(treeGroup);
+                }
+            }
+        });
+
+        renderer.domElement.addEventListener('contextmenu', (event) => {
+            event.preventDefault();
+            const intersects = getIntersections(event);
+            if (intersects.length > 0) {
+                const treeGroup = findTreeGroupFromIntersect(intersects[0]);
+                if (treeGroup) shrinkTree(treeGroup);
+            }
+        });
+
+        renderer.domElement.addEventListener('touchstart', (event) => {
+            if (event.touches.length === 1) {
+                touchStartPos = { x: event.touches[0].clientX, y: event.touches[0].clientY };
+                touchStartTime = Date.now();
+                const intersects = getIntersections(event.touches[0]);
+                const treeGroup = intersects.length > 0 ? findTreeGroupFromIntersect(intersects[0]) : null;
+                if (treeGroup) {
+                    longPressTimer = setTimeout(() => {
+                        const dx = event.touches.length === 1 ? Math.abs(event.touches[0].clientX - touchStartPos.x) : 999;
+                        const dy = event.touches.length === 1 ? Math.abs(event.touches[0].clientY - touchStartPos.y) : 999;
+                        if (dx < 15 && dy < 15 && Date.now() - touchStartTime >= LONG_PRESS_DURATION - 50) {
+                            shrinkTree(treeGroup);
+                            if (navigator.vibrate) navigator.vibrate(30);
+                        }
+                    }, LONG_PRESS_DURATION);
+                }
+            }
+        }, { passive: false });
+
+        renderer.domElement.addEventListener('touchend', () => {
+            if (longPressTimer) clearTimeout(longPressTimer);
+            longPressTimer = null;
+        });
+        renderer.domElement.addEventListener('touchmove', () => {
+            if (longPressTimer) clearTimeout(longPressTimer);
+            longPressTimer = null;
+        });
+
+        renderer.domElement.addEventListener('mousemove', (event) => {
+            const intersects = getIntersections(event);
+            const treeGroup = intersects.length > 0 ? findTreeGroupFromIntersect(intersects[0]) : null;
+            const animalData = intersects.length > 0 ? findAnimalDataFromIntersect(intersects[0]) : null;
+
+            if (hoveredTree && hoveredTree !== treeGroup) {
+                hoveredTree.userData.isHovered = false;
+            }
+            if (hoveredAnimal && hoveredAnimal !== animalData) {
+                if (hoveredAnimal.group) hoveredAnimal.group.userData.isHovered = false;
+            }
+            if (treeGroup && treeGroup !== hoveredTree) {
+                treeGroup.userData.isHovered = true;
+            }
+            if (animalData && animalData !== hoveredAnimal) {
+                animalData.group.userData.isHovered = true;
+            }
+            hoveredTree = treeGroup;
+            hoveredAnimal = animalData;
+            document.body.classList.toggle('pointer-cursor', !!(treeGroup || animalData));
+        });
+
+        // ──────────────────────────────────────
+        // Auto Time of Day (slow cycle)
+        // ──────────────────────────────────────
+        let timeOfDay = 40; // 0-100
+
+        function updateLighting(t) {
+            const sunAzimuth = (t / 100) * Math.PI * 2 - Math.PI * 0.5;
+            const sunElevation = Math.sin((t / 100) * Math.PI) * Math.PI * 0.48 - 0.12;
+            const sunRadius = 7.5;
+            const sunX = Math.cos(sunElevation) * Math.cos(sunAzimuth) * sunRadius;
+            const sunY = Math.sin(sunElevation) * sunRadius;
+            const sunZ = Math.cos(sunElevation) * Math.sin(sunAzimuth) * sunRadius;
+            sunLight.position.set(sunX, sunY, sunZ);
+
+            const warmColor = new THREE.Color('#ffb074');
+            const noonColor = new THREE.Color('#fff8e7');
+            const nightColor = new THREE.Color('#8899cc');
+            let sunColor;
+            if (sunY > 0.5) sunColor = warmColor.clone().lerp(noonColor, Math.min(1, (sunY - 0.5) / 3));
+            else if (sunY > -0.5) sunColor = nightColor.clone().lerp(warmColor, (sunY + 0.5) / 1.0);
+            else sunColor = nightColor.clone();
+            sunLight.color.copy(sunColor);
+            sunLight.intensity = sunY > 0 ? 3.5 + sunY * 0.8 : Math.max(0.25, 1.5 + sunY * 1.5);
+
+            const ambientDay = new THREE.Color('#ffeedd');
+            const ambientNight = new THREE.Color('#334466');
+            const ambMix = Math.max(0, Math.min(1, (sunY + 0.5) / 2.5));
+            ambientLight.color.copy(ambientNight.clone().lerp(ambientDay, ambMix));
+            ambientLight.intensity = 0.2 + ambMix * 0.55;
+            hemisphereLight.color.copy(new THREE.Color('#334466').lerp(new THREE.Color('#b1d0ff'), ambMix));
+            hemisphereLight.intensity = 0.2 + ambMix * 0.45;
+
+            const bgNight = new THREE.Color('#0a0a2e');
+            const bgDawn = new THREE.Color('#e8957a');
+            const bgNoon = new THREE.Color('#b8d8f0');
+            const bgDusk = new THREE.Color('#c07060');
+            let bgColor;
+            const v = t / 100;
+            if (v < 0.25) bgColor = bgNight.clone().lerp(bgDawn, v / 0.25);
+            else if (v < 0.45) bgColor = bgDawn.clone().lerp(bgNoon, (v - 0.25) / 0.2);
+            else if (v < 0.6) bgColor = bgNoon.clone();
+            else if (v < 0.78) bgColor = bgNoon.clone().lerp(bgDusk, (v - 0.6) / 0.18);
+            else bgColor = bgDusk.clone().lerp(bgNight, (v - 0.78) / 0.22);
+            scene.background = bgColor;
+            scene.fog = new THREE.Fog(bgColor, 7, 28);
+
+            const nightFactor = v < 0.1 ? 1 : v < 0.22 ? 1 - (v - 0.1) / 0.12 : v > 0.85 ? (v - 0.85) / 0.15 : v > 0.75 ? 0 : 0;
+            fireflyMat.opacity = Math.max(0, Math.min(1, nightFactor)) * 0.75;
+            fireflyMat.color.set(nightFactor > 0.3 ? '#ffeebb' : '#ccddff');
+            dustMat.opacity = 0.35 + ambMix * 0.3;
+        }
+
+        // ──────────────────────────────────────
+        // Toast
+        // ──────────────────────────────────────
+        let toastTimeout;
+        function showToast(msg) {
+            clearTimeout(toastTimeout);
+            toastEl.textContent = msg;
+            toastEl.classList.add('show');
+            toastTimeout = setTimeout(() => toastEl.classList.remove('show'), 2000);
+        }
+
+        // ──────────────────────────────────────
+        // Hint fade
+        // ──────────────────────────────────────
+        let hintFadeTimeout;
+        function resetHintFade() {
+            hintEl.classList.remove('fading');
+            clearTimeout(hintFadeTimeout);
+            hintFadeTimeout = setTimeout(() => hintEl.classList.add('fading'), 8000);
+        }
+        resetHintFade();
+        renderer.domElement.addEventListener('pointerdown', resetHintFade);
+
+        // ──────────────────────────────────────
+        // Update logic
+        // ──────────────────────────────────────
+        function updateAnimals(dt) {
+            const dtClamped = Math.min(dt, 0.1);
+            for (const animal of animals) {
+                const group = animal.group;
+                const pos = group.position;
+                const dx = animal.targetX - pos.x;
+                const dz = animal.targetZ - pos.z;
+                const dist = Math.sqrt(dx * dx + dz * dz);
+                if (dist < 0.15) {
+                    if (animal.state === 'moving') {
+                        animal.state = 'idle';
+                        animal.idleTimer = 0.6 + Math.random() * 1.5;
+                    }
+                } else if (animal.state === 'moving') {
+                    const step = animal.speed * dtClamped;
+                    if (step >= dist) {
+                        pos.x = animal.targetX;
+                        pos.z = animal.targetZ;
+                    } else {
+                        pos.x += (dx / dist) * step;
+                        pos.z += (dz / dist) * step;
+                    }
+                    const angle = Math.atan2(dx, dz);
+                    group.rotation.y = THREE.MathUtils.lerp(group.rotation.y, angle, 6 * dtClamped);
+                }
+
+                if (animal.state === 'idle') {
+                    animal.idleTimer -= dtClamped;
+                    if (animal.idleTimer <= 0) {
+                        const angle = Math.random() * Math.PI * 2;
+                        const radius = Math.random() * ISLAND_BASE_RADIUS * 0.85;
+                        animal.targetX = Math.cos(angle) * radius;
+                        animal.targetZ = Math.sin(angle) * radius;
+                        animal.state = 'moving';
+                    }
+                }
+
+                const distFromCenter = Math.sqrt(pos.x * pos.x + pos.z * pos.z);
+                if (distFromCenter > ISLAND_BASE_RADIUS) {
+                    pos.x *= ISLAND_BASE_RADIUS / distFromCenter;
+                    pos.z *= ISLAND_BASE_RADIUS / distFromCenter;
+                    animal.state = 'idle';
+                    animal.idleTimer = 0.2;
+                }
+
+                const bob = Math.sin(Date.now() * 0.01 + pos.x * 5) * 0.01;
+                group.position.y = ANIMAL_Y + bob + (group.userData.isHovered ? 0.02 : 0);
+                group.scale.setScalar(group.userData.isHovered ? 1.08 : 1);
+            }
+        }
+
+        // ──────────────────────────────────────
+        // Animation Loop
+        // ──────────────────────────────────────
+        const clock = new THREE.Clock();
+
+        function animate(timestamp) {
+            requestAnimationFrame(animate);
+            const dt = Math.min(clock.getDelta(), 0.15);
+
+            // Auto time cycle
+            timeOfDay += dt * 1.8; // speed of day cycle
+            if (timeOfDay > 100) timeOfDay -= 100;
+            updateLighting(timeOfDay);
+
+            controls.update();
+
+            // Animate island scaling
+            if (Math.abs(islandTargetScale - islandCurrentScale) > 0.001) {
+                islandCurrentScale += (islandTargetScale - islandCurrentScale) * Math.min(1, 2.5 * dt);
+                islandGroup.scale.setScalar(islandCurrentScale);
+                islandGroup.position.y = ISLAND_BODY_BOTTOM_OFFSET * (islandCurrentScale - 1);
+            }
+
+            // Update trees
+            treeGroups.forEach(group => {
+                const ud = group.userData;
+                if (Math.abs(ud.targetScale - ud.currentScale) > 0.001) {
+                    ud.currentScale += (ud.targetScale - ud.currentScale) * Math.min(1, 5.5 * dt);
+                    group.scale.setScalar(ud.currentScale);
+                }
+                if (ud.isHovered) {
+                    const hoverBoost = 1 + Math.sin(timestamp * 0.01) * 0.03;
+                    group.scale.setScalar(ud.currentScale * hoverBoost);
+                }
+            });
+
+            // Update animals & spawning
+            updateAnimals(dt);
+
+            // Spawn animals in groups
+            if (animals.length < MAX_ANIMALS_ON_SCREEN) {
+                spawnTimer -= dt;
+                if (spawnTimer <= 0) {
+                    spawnAnimalGroup();
+                    spawnTimer = SPAWN_INTERVAL_MIN + Math.random() * (SPAWN_INTERVAL_MAX - SPAWN_INTERVAL_MIN);
+                }
+            } else {
+                spawnTimer = 0.5;
+            }
+
+            // Animate particles
+            const dustPos = dustPoints.geometry.attributes.position;
+            for (let i = 0; i < dustCount; i++) {
+                const data = dustData[i];
+                const t = timestamp * 0.001;
+                dustPos.setXYZ(i,
+                    data.baseX + Math.sin(t * data.speed + data.phase) * data.amplitude * 0.5,
+                    data.baseY + Math.cos(t * data.speed * 0.7 + data.phase) * data.amplitude * 0.6,
+                    data.baseZ + Math.cos(t * data.speed * 0.9 + data.phase + 1) * data.amplitude * 0.5
+                );
+            }
+            dustPoints.geometry.attributes.position.needsUpdate = true;
+
+            const ffPos = fireflyPoints.geometry.attributes.position;
+            for (let i = 0; i < fireflyCount; i++) {
+                const data = fireflyData[i];
+                const t = timestamp * 0.001;
+                ffPos.setXYZ(i,
+                    data.baseX + Math.sin(t * data.speed + data.phase) * data.amplitude,
+                    data.baseY + Math.cos(t * data.speed * 0.6 + data.phase) * data.amplitude * 0.8,
+                    data.baseZ + Math.cos(t * data.speed * 0.8 + data.phase + 2) * data.amplitude
+                );
+            }
+            fireflyPoints.geometry.attributes.position.needsUpdate = true;
+
+            const shimmer = 1 + Math.sin(timestamp * 0.003) * 0.015 + Math.sin(timestamp * 0.007) * 0.01;
+            pondMesh.material.roughness = 0.22 + (1 - Math.max(0, Math.min(1, (Math.sin(timeOfDay / 100 * Math.PI) * 7 - 0.5 + 1) / 3))) * 0.15;
+            pondMesh.scale.setScalar(shimmer);
+
+            renderer.render(scene, camera);
+        }
+
+        // ──────────────────────────────────────
+        // Resize Handler
+        // ──────────────────────────────────────
+        window.addEventListener('resize', () => {
+            camera.aspect = container.clientWidth / container.clientHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(container.clientWidth, container.clientHeight);
+        });
+
+        // ──────────────────────────────────────
+        // Keyboard shortcuts
+        // ──────────────────────────────────────
+        window.addEventListener('keydown', (e) => {
+            switch (e.code) {
+                case 'KeyR': controls.autoRotate = !controls.autoRotate; showToast(controls.autoRotate ? '🔄 Auto-rotate ON' : '🔒 Auto-rotate OFF'); break;
+                case 'KeyF': camera.position.set(5.5, 3.8, 7.5); controls.target.set(0, 0.2, 0); controls.update(); showToast('📷 Camera reset'); break;
+                case 'KeyG': treeGroups.forEach(tg => tg.userData.targetScale = tg.userData.maxScale); showToast('🌳 All trees growing!'); break;
+                case 'KeyS': treeGroups.forEach(tg => tg.userData.targetScale = tg.userData.minScale); showToast('🪴 All trees reset'); break;
+            }
+        });
+
+        // Start the animation loop
+        requestAnimationFrame(animate);
+        console.log('🏯 3D Zen Garden – Evolving Island');
+        console.log('   🖱 Drag to orbit | Scroll to zoom');
+        console.log('   🌱 Click trees to grow | Right-click to shrink');
+        console.log('   🐾 Catch animals to expand the island');
+        console.log('   🌟 Catch 15 animals to evolve the scenery!');
+    </script>
+</body>
+</html>
